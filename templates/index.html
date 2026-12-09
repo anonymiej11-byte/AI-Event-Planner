@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Event Planner</title>
+<style>
+  :root { --bg:#0f1220; --card:#1a1f36; --text:#e8eaf6; --muted:#9aa3c7; --accent:#6c7bff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,Segoe UI,Arial,sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:980px; margin:0 auto; padding:24px 16px 60px; }
+  h1 { margin:0 0 4px; } .sub { color:var(--muted); margin-bottom:20px; }
+  .card { background:var(--card); border-radius:14px; padding:18px; margin-bottom:18px; }
+  form { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; align-items:end; }
+  label { font-size:13px; color:var(--muted); display:block; margin-bottom:4px; }
+  input, select { width:100%; padding:10px; border-radius:8px; border:1px solid #333a63; background:#0f1220; color:var(--text); }
+  button { padding:11px 16px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .log { max-height:300px; overflow:auto; font-size:14px; }
+  .entry { padding:6px 10px; margin:5px 0; border-left:4px solid; background:#12162b; border-radius:4px; }
+  .Mastermind { border-color:#a46bff; } .Workhorse { border-color:#4fa3ff; } .Devil { border-color:#ff5c6c; }
+  .tag { font-weight:700; margin-right:6px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid #2a3057; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  .badge { display:inline-block; padding:3px 10px; border-radius:20px; font-size:13px; font-weight:600; }
+  .ok { background:#1f6f43; } .warn { background:#8a6a14; }
+  .hidden { display:none; } .err { color:#ff8a95; }
+  .tableWrap { overflow-x:auto; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AI Event Planner</h1>
+  <div class="sub">Three AI agents plan your event: a Mastermind, a Workhorse and a Devil's Advocate who checks the work.</div>
+
+  <div class="card">
+    <form id="form">
+      <div><label>Event type</label><input id="type" placeholder="Birthday party" required></div>
+      <div><label>Date</label><input id="date" type="date" required></div>
+      <div><label>Budget</label><input id="budget" type="number" min="1" placeholder="500000" required></div>
+      <div><label>Currency</label>
+        <select id="currency"><option>NGN</option><option>INR</option><option>USD</option><option>GBP</option><option>EUR</option></select></div>
+      <div><label>Guests</label><input id="guests" type="number" min="1" placeholder="40" required></div>
+      <div><button id="go" type="submit">Plan my event</button></div>
+    </form>
+    <div id="error" class="err"></div>
+  </div>
+
+  <div id="logCard" class="card hidden">
+    <h3 style="margin-top:0">Agent activity <span id="state" class="sub"></span></h3>
+    <div id="log" class="log"></div>
+  </div>
+
+  <div id="result" class="hidden">
+    <div class="card"><h3 style="margin-top:0">Status</h3><div id="status"></div></div>
+    <div class="card"><h3 style="margin-top:0">Schedule</h3><div class="tableWrap"><table id="schedule"></table></div></div>
+    <div class="card"><h3 style="margin-top:0">Budget split</h3><div class="tableWrap"><table id="budgetT"></table></div></div>
+    <div class="card"><h3 style="margin-top:0">Checklist</h3><div class="tableWrap"><table id="checklist"></table></div></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let timer = null, shown = 0;
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("error").textContent = "";
+  $("go").disabled = true; $("go").textContent = "Agents working...";
+  $("result").classList.add("hidden"); $("log").innerHTML = ""; shown = 0;
+  $("logCard").classList.remove("hidden"); $("state").textContent = "(running)";
+  try {
+    const res = await fetch("/start", { method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ type:$("type").value, date:$("date").value, budget:$("budget").value,
+                             guests:$("guests").value, currency:$("currency").value }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Something went wrong");
+    timer = setInterval(() => poll(data.id), 1500);
+  } catch (err) { fail(err.message); }
+});
+
+function fail(msg) {
+  clearInterval(timer);
+  $("error").textContent = msg;
+  $("go").disabled = false; $("go").textContent = "Plan my event";
+  $("state").textContent = "";
+}
+
+async function poll(id) {
+  try {
+    const job = await (await fetch("/status/" + id)).json();
+    if (job.log) renderLog(job.log);
+    if (job.error) return fail("Error: " + job.error);
+    if (job.done) {
+      clearInterval(timer);
+      $("go").disabled = false; $("go").textContent = "Plan my event";
+      $("state").textContent = "(done)";
+      renderResult(job.result);
+    }
+  } catch (err) { /* keep polling */ }
+}
+
+function renderLog(log) {
+  for (; shown < log.length; shown++) {
+    const l = log[shown];
+    const cls = l.agent.startsWith("Devil") ? "Devil" : l.agent;
+    $("log").insertAdjacentHTML("beforeend",
+      `<div class="entry ${cls}"><span class="tag">${esc(l.agent)}</span>${esc(l.message)}</div>`);
+  }
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+function renderResult(r) {
+  const p = r.plan, cur = $("currency").value, budget = Number($("budget").value);
+  const total = (p.budget || []).reduce((s, b) => s + Number(b.amount || 0), 0);
+  $("status").innerHTML = r.approved
+    ? '<span class="badge ok">Approved by the Devil\'s Advocate</span>'
+    : '<span class="badge warn">Best version after maximum review rounds</span>';
+  $("schedule").innerHTML = "<tr><th>Time</th><th>Activity</th></tr>" +
+    (p.schedule || []).map(s => `<tr><td>${esc(s.start)} - ${esc(s.end)}</td><td>${esc(s.activity)}</td></tr>`).join("");
+  $("budgetT").innerHTML = "<tr><th>Category</th><th>Amount</th><th>Note</th></tr>" +
+    (p.budget || []).map(b => `<tr><td>${esc(b.category)}</td><td>${Number(b.amount).toLocaleString()} ${esc(cur)}</td><td>${esc(b.note)}</td></tr>`).join("") +
+    `<tr><th>Total</th><th>${total.toLocaleString()} ${esc(cur)}</th><th>Budget: ${budget.toLocaleString()} ${esc(cur)}</th></tr>`;
+  $("checklist").innerHTML = "<tr><th>Task</th><th>Due</th><th>Priority</th></tr>" +
+    (p.checklist || []).map(c => `<tr><td>${esc(c.item)}</td><td>${esc(c.due)}</td><td>${esc(c.priority)}</td></tr>`).join("");
+  $("result").classList.remove("hidden");
+}
+</script>
+</body>
+</html>
