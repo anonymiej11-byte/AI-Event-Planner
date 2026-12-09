@@ -1,84 +1,111 @@
-import os, json, re
+import os, json, time, datetime
+import concurrent.futures
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 
 load_dotenv()
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
-MODEL = "models/gemini-4-hydrogen"
-MAX_ROUNDS = 3
+MODEL = os.environ.get("GEMINI_MODEL", "models/gemini-3.5-flash-lite")
+MAX_ROUNDS = 2
 SECTIONS = ["schedule", "budget", "checklist"]
+
+_call_pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+_section_pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
 
 
 # ---------- LLM helpers ----------
-def _extract_text(interaction):
-    step = interaction.steps[-1]
-    if getattr(step, "text", None):
-        return step.text
-    parts = getattr(step, "content", None)
-    if parts:
-        if isinstance(parts, str):
-            return parts
-        return "".join(getattr(p, "text", "") or "" for p in parts)
-    return str(step)  # fallback so we can see the structure if something is off
-
-
-def ask(system, prompt):
-    interaction = client.interactions.create(
+def _call(system, prompt, max_tokens):
+    t = time.time()
+    r = client.models.generate_content(
         model=MODEL,
-        input=f"{system}\n\n{prompt}",
-        generation_config={"max_output_tokens": 8192, "thinking_level": "low"},
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            system_instruction=system,
+            max_output_tokens=max_tokens,
+            response_mime_type="application/json",
+        ),
     )
-    return _extract_text(interaction)
+    print(f"  [model call took {time.time() - t:.1f}s]")
+    return r.text
 
 
-def ask_json(system, prompt):
-    for _ in range(2):  # one retry if JSON is broken
-        text = ask(system + "\nReturn ONLY valid JSON. No markdown, no commentary.", prompt)
+def ask(system, prompt, max_tokens=3000):
+    last = None
+    for attempt in range(3):
         try:
-            return json.loads(text[text.index("{"): text.rindex("}") + 1])
+            return _call_pool.submit(_call, system, prompt, max_tokens).result(timeout=40)
+        except Exception as e:
+            last = e
+            print(f"  [call failed, retry {attempt + 1}]: {str(e)[:120]}")
+            time.sleep(2)
+    raise RuntimeError(f"Model call failed after 3 tries: {last!r}")
+
+
+def ask_json(system, prompt, max_tokens=3000):
+    text = ""
+    for _ in range(2):
+        text = ask(system + "\nReturn ONLY valid JSON. No markdown, no commentary.", prompt, max_tokens)
+        try:
+            clean = text.strip()
+            if clean.startswith("```"):
+                clean = clean.strip("`")
+                clean = clean[clean.index("\n") + 1:] if "\n" in clean else clean
+            return json.loads(clean)
         except Exception:
-            prompt += "\n\nYour last reply was not valid JSON. Reply with JSON only."
+            try:
+                return json.loads(text[text.index("{"): text.rindex("}") + 1])
+            except Exception:
+                prompt += "\n\nYour last reply was not valid JSON. Reply with JSON only."
     raise ValueError("Model did not return valid JSON:\n" + text)
 
 
 # ---------- The three agents ----------
 def mastermind(event):
     system = ("You are the Mastermind, a senior event planner. Break the job into steps "
-              "and give clear instructions for each. The sections are exactly: schedule, budget, checklist.")
+              "and give short, specific instructions for each. Sections: schedule, budget, checklist.")
     prompt = (f"Event: {json.dumps(event)}\n"
               'Return {"steps":[{"section":"schedule|budget|checklist","instructions":"..."}]} '
-              "with exactly one step per section. Instructions must mention the key constraints "
-              "(total budget, guest count, date, event type).")
-    return ask_json(system, prompt).get("steps", [])
+              "with exactly one step per section, max 2 sentences each. Mention the key constraints: "
+              "total budget, guest count, event type, and days_until_event (the checklist must be "
+              "realistic for the time left).")
+    res = ask_json(system, prompt, 1200)
+    return res if isinstance(res, list) else res.get("steps", [])
 
 
 FORMATS = {
-    "schedule": '{"schedule":[{"start":"HH:MM","end":"HH:MM","activity":"..."}]} (24h time, in order, no overlaps)',
-    "budget": '{"budget":[{"category":"...","amount":number,"note":"..."}]} (amounts must add up to the total budget)',
-    "checklist": '{"checklist":[{"item":"...","due":"e.g. 2 weeks before","priority":"high|medium|low"}]}',
+    "schedule": '{"schedule":[{"start":"HH:MM","end":"HH:MM","activity":"..."}]} (24h time, in order, no overlaps, 8 to 12 items)',
+    "budget": '{"budget":[{"category":"...","amount":number,"note":"short reason"}]} (amounts MUST add up exactly to the total budget; include a contingency of about 5%)',
+    "checklist": '{"checklist":[{"item":"...","due":"e.g. 5 days before","priority":"high|medium|low"}]} (10 to 14 items)',
 }
 
 
 def workhorse(section, instructions, event, previous=None, issues=None):
-    system = "You are the Workhorse. You complete one planning step carefully and practically."
+    system = ("You are the Workhorse. You complete one planning step carefully and practically. "
+              "Use realistic prices for the currency and market of the user (e.g. Nigerian prices for NGN). "
+              "For the checklist, every 'due' time MUST fit within days_until_event; if something "
+              "is already urgent, say 'Today' or 'ASAP'.")
     prompt = f"Event: {json.dumps(event)}\nSection: {section}\nInstructions: {instructions}\n"
     if previous is not None:
         prompt += f"Your previous draft: {json.dumps(previous)}\n"
     if issues:
         prompt += f"FIX these problems found by the reviewer: {json.dumps(issues)}\n"
     prompt += f"Return JSON in this exact shape: {FORMATS[section]}"
-    return ask_json(system, prompt)[section]
+    res = ask_json(system, prompt, 3000)
+    return res[section] if isinstance(res, dict) and section in res else res
 
 
 def devils_advocate(event, draft, code_issues):
-    system = ("You are the Devil's Advocate. Hunt for mistakes and risks: overspending, "
-              "clashing or unrealistic timings, forgotten items, things that don't fit the "
-              "event type or guest count. Be strict but fair.")
+    system = ("You are the Devil's Advocate. Check the plan for MATERIAL problems only: overspending, "
+              "clashing or unrealistic timings, forgotten essentials, things that don't fit the event "
+              "type or guest count, and checklist deadlines that are impossible given days_until_event. "
+              "Do NOT nitpick or ask for extra detail. Report at most 4 issues. "
+              "If there are no material problems, approve.")
     prompt = (f"Event: {json.dumps(event)}\nDraft plan: {json.dumps(draft)}\n"
-              f"Automatic checks already found: {json.dumps(code_issues)}\n"
-              'Return {"approved":true|false,"issues":[{"section":"schedule|budget|checklist","problem":"..."}]}. '
-              "Approve only if there are no real problems.")
-    return ask_json(system, prompt)
+              f"Automatic code checks already found: {json.dumps(code_issues)}\n"
+              'Return {"approved":true|false,"issues":[{"section":"schedule|budget|checklist","problem":"..."}]}.')
+    res = ask_json(system, prompt, 1500)
+    return res if isinstance(res, dict) else {"approved": False, "issues": []}
 
 
 # ---------- Hard checks done in code (don't trust the model with math) ----------
@@ -120,14 +147,22 @@ def run_plan(event, on_log=None):
         if on_log:
             on_log(agent, message)
 
+    event = dict(event)
+    try:
+        d = datetime.date.fromisoformat(event["date"])
+        event["days_until_event"] = max((d - datetime.date.today()).days, 0)
+    except Exception:
+        pass
+
     say("Mastermind", "Breaking the event into steps: schedule, budget, checklist.")
     steps = mastermind(event)
     instr = {s.get("section"): s.get("instructions", "") for s in steps}
+    say("Mastermind", "Assigned all three steps to the Workhorse.")
 
-    draft = {}
-    for sec in SECTIONS:
-        say("Workhorse", f"Drafting {sec}...")
-        draft[sec] = workhorse(sec, instr.get(sec, ""), event)
+    say("Workhorse", "Drafting schedule, budget and checklist in parallel...")
+    futures = {sec: _section_pool.submit(workhorse, sec, instr.get(sec, ""), event) for sec in SECTIONS}
+    draft = {sec: f.result() for sec, f in futures.items()}
+    say("Workhorse", "First draft ready. Sending to the Devil's Advocate.")
 
     approved = False
     for rnd in range(1, MAX_ROUNDS + 1):
@@ -136,17 +171,27 @@ def run_plan(event, on_log=None):
         issues = review.get("issues", []) + code_issues
         if review.get("approved") and not code_issues:
             approved = True
-            say("Devil's Advocate", f"Round {rnd}: no problems found. Approved.")
+            say("Devil's Advocate", f"Round {rnd}: no material problems found. Approved.")
             break
         say("Devil's Advocate", f"Round {rnd}: found {len(issues)} issue(s), sending back.")
         for i in issues:
             say("Devil's Advocate", f"[{i.get('section')}] {i.get('problem')}")
-        for sec in {i.get("section") for i in issues if i.get("section") in SECTIONS}:
-            say("Workhorse", f"Fixing {sec}...")
-            draft[sec] = workhorse(sec, instr.get(sec, ""), event, draft[sec],
-                                   [i for i in issues if i.get("section") == sec])
+        fix_secs = {i.get("section") for i in issues if i.get("section") in SECTIONS}
+        say("Workhorse", f"Fixing {', '.join(sorted(fix_secs))} in parallel...")
+        fix_futures = {
+            sec: _section_pool.submit(workhorse, sec, instr.get(sec, ""), event, draft[sec],
+                                      [i for i in issues if i.get("section") == sec])
+            for sec in fix_secs
+        }
+        for sec, f in fix_futures.items():
+            draft[sec] = f.result()
     else:
-        say("Mastermind", "Reached the review limit. Delivering the best version.")
+        left = check_plan(event, draft)
+        if left:
+            say("Mastermind", "Review limit reached. Delivering the best version, with a few open notes.")
+        else:
+            approved = True
+            say("Devil's Advocate", "Final automatic check passed: budget adds up and the schedule has no clashes.")
 
     return {"plan": draft, "log": log, "approved": approved}
 
