@@ -5,36 +5,60 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI Event Planner</title>
 <style>
-  :root { --bg:#0f1220; --card:#1a1f36; --text:#e8eaf6; --muted:#9aa3c7; --accent:#6c7bff; }
+  :root { --bg:#f4f6fb; --card:#ffffff; --text:#1c2033; --muted:#5d6585; --accent:#5468ff; --line:#e3e7f3; --entry:#f1f3fb; --input:#ffffff; --ok:#1c8a55; --warn:#b07a0c; --bad:#d6334a; --good:#1c8a55; }
+  [data-theme="dark"] { --bg:#0f1220; --card:#1a1f36; --text:#e8eaf6; --muted:#9aa3c7; --accent:#6c7bff; --line:#2a3057; --entry:#12162b; --input:#0f1220; --ok:#2fae70; --warn:#d9a21c; --bad:#ff6b7d; --good:#3ccf86; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,Segoe UI,Arial,sans-serif; background:var(--bg); color:var(--text); }
-  .wrap { max-width:980px; margin:0 auto; padding:24px 16px 60px; }
-  h1 { margin:0 0 4px; } .sub { color:var(--muted); margin-bottom:20px; }
-  .card { background:var(--card); border-radius:14px; padding:18px; margin-bottom:18px; }
+  .wrap { max-width:1000px; margin:0 auto; padding:24px 16px 60px; }
+  .top { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
+  h1 { margin:0 0 4px; } .sub { color:var(--muted); margin-bottom:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:18px; }
   form { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; align-items:end; }
   label { font-size:13px; color:var(--muted); display:block; margin-bottom:4px; }
-  input, select { width:100%; padding:10px; border-radius:8px; border:1px solid #333a63; background:#0f1220; color:var(--text); }
+  input, select { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--input); color:var(--text); }
   button { padding:11px 16px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
   button:disabled { opacity:.5; cursor:wait; }
-  .log { max-height:300px; overflow:auto; font-size:14px; }
-  .entry { padding:6px 10px; margin:5px 0; border-left:4px solid; background:#12162b; border-radius:4px; }
-  .Mastermind { border-color:#a46bff; } .Workhorse { border-color:#4fa3ff; } .Devil { border-color:#ff5c6c; }
+  .chips { margin-top:12px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:13px; color:var(--muted); }
+  .chip { padding:6px 12px; border-radius:20px; background:transparent; color:var(--text); border:1px solid var(--line); font-weight:500; }
+  .log { max-height:320px; overflow:auto; font-size:14px; }
+  .entry { padding:7px 10px; margin:5px 0; border-left:4px solid; background:var(--entry); border-radius:4px; }
+  .entry.Mastermind { border-color:#a46bff; } .entry.Workhorse { border-color:#4fa3ff; } .entry.Devil { border-color:var(--bad); }
+  .entry.issue { background:rgba(214,51,74,.12); }
+  .entry.fix { background:rgba(28,138,85,.14); border-color:var(--good); }
   .tag { font-weight:700; margin-right:6px; }
   table { width:100%; border-collapse:collapse; font-size:14px; }
-  th, td { text-align:left; padding:8px; border-bottom:1px solid #2a3057; vertical-align:top; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { color:var(--muted); font-weight:600; }
-  .badge { display:inline-block; padding:3px 10px; border-radius:20px; font-size:13px; font-weight:600; }
-  .ok { background:#1f6f43; } .warn { background:#8a6a14; }
-  .hidden { display:none; } .err { color:#ff8a95; }
+  .banner { padding:14px 16px; border-radius:12px; font-weight:600; }
+  .banner.ok { background:rgba(28,138,85,.15); border:1px solid var(--ok); }
+  .banner.warn { background:rgba(176,122,12,.15); border:1px solid var(--warn); }
+  .stats { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+  .stat { background:var(--entry); border-radius:10px; padding:8px 14px; font-size:13px; color:var(--muted); }
+  .stat b { display:block; font-size:20px; color:var(--text); }
+  .bar { height:8px; background:var(--line); border-radius:6px; overflow:hidden; min-width:90px; }
+  .bar > i { display:block; height:100%; background:var(--accent); }
+  .pri-high { color:var(--bad); font-weight:600; } .pri-medium { color:var(--warn); font-weight:600; } .pri-low { color:var(--muted); }
+  .hidden { display:none; } .err { color:var(--bad); margin-top:8px; }
   .tableWrap { overflow-x:auto; }
+  @media print {
+    body { background:#fff; color:#000; }
+    #formCard, #logCard, .noprint, .top button { display:none !important; }
+    .card { border:1px solid #ccc; break-inside:avoid; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>AI Event Planner</h1>
-  <div class="sub">Three AI agents plan your event: a Mastermind, a Workhorse and a Devil's Advocate who checks the work.</div>
+  <div class="top">
+    <div>
+      <h1>AI Event Planner</h1>
+      <div class="sub">Three AI agents plan your event: a Mastermind, a Workhorse, and a Devil's Advocate who checks the work.</div>
+    </div>
+    <button id="theme" class="ghost noprint" type="button">Light / Dark</button>
+  </div>
 
-  <div class="card">
+  <div class="card" id="formCard">
     <form id="form">
       <div><label>Event type</label><input id="type" placeholder="Birthday party" required></div>
       <div><label>Date</label><input id="date" type="date" required></div>
@@ -44,6 +68,12 @@
       <div><label>Guests</label><input id="guests" type="number" min="1" placeholder="40" required></div>
       <div><button id="go" type="submit">Plan my event</button></div>
     </form>
+    <div class="chips">Try an example:
+      <button type="button" class="chip" data-t="Birthday party" data-b="500000" data-g="40">Birthday party</button>
+      <button type="button" class="chip" data-t="College fest" data-b="2000000" data-g="300">College fest</button>
+      <button type="button" class="chip" data-t="Workshop" data-b="300000" data-g="25">Workshop</button>
+      <button type="button" class="chip" data-t="Wedding reception" data-b="3000000" data-g="150">Wedding reception</button>
+    </div>
     <div id="error" class="err"></div>
   </div>
 
@@ -53,7 +83,11 @@
   </div>
 
   <div id="result" class="hidden">
-    <div class="card"><h3 style="margin-top:0">Status</h3><div id="status"></div></div>
+    <div class="card">
+      <div id="banner" class="banner"></div>
+      <div id="stats" class="stats"></div>
+      <div style="margin-top:12px" class="noprint"><button id="print" type="button" class="ghost">Print / Save as PDF</button></div>
+    </div>
     <div class="card"><h3 style="margin-top:0">Schedule</h3><div class="tableWrap"><table id="schedule"></table></div></div>
     <div class="card"><h3 style="margin-top:0">Budget split</h3><div class="tableWrap"><table id="budgetT"></table></div></div>
     <div class="card"><h3 style="margin-top:0">Checklist</h3><div class="tableWrap"><table id="checklist"></table></div></div>
@@ -63,7 +97,29 @@
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let timer = null, shown = 0;
+let timer = null, shown = 0, last = {};
+
+/* theme */
+(function () {
+  let t = "light";
+  try { t = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); } catch (e) {}
+  document.documentElement.setAttribute("data-theme", t);
+})();
+$("theme").addEventListener("click", () => {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  try { localStorage.setItem("theme", next); } catch (e) {}
+});
+$("print").addEventListener("click", () => window.print());
+
+/* examples */
+document.querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => {
+  $("type").value = b.dataset.t; $("budget").value = b.dataset.b; $("guests").value = b.dataset.g;
+  if (!$("date").value) {
+    const d = new Date(); d.setDate(d.getDate() + 30);
+    $("date").value = d.toISOString().slice(0, 10);
+  }
+}));
 
 $("form").addEventListener("submit", async e => {
   e.preventDefault();
@@ -71,6 +127,7 @@ $("form").addEventListener("submit", async e => {
   $("go").disabled = true; $("go").textContent = "Agents working...";
   $("result").classList.add("hidden"); $("log").innerHTML = ""; shown = 0;
   $("logCard").classList.remove("hidden"); $("state").textContent = "(running)";
+  last = { date: $("date").value, budget: Number($("budget").value), currency: $("currency").value };
   try {
     const res = await fetch("/start", { method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ type:$("type").value, date:$("date").value, budget:$("budget").value,
@@ -97,7 +154,7 @@ async function poll(id) {
       clearInterval(timer);
       $("go").disabled = false; $("go").textContent = "Plan my event";
       $("state").textContent = "(done)";
-      renderResult(job.result);
+      renderResult(job.result, job.log || []);
     }
   } catch (err) { /* keep polling */ }
 }
@@ -105,27 +162,58 @@ async function poll(id) {
 function renderLog(log) {
   for (; shown < log.length; shown++) {
     const l = log[shown];
-    const cls = l.agent.startsWith("Devil") ? "Devil" : l.agent;
+    let cls = l.agent.startsWith("Devil") ? "Devil" : l.agent;
+    if (l.agent.startsWith("Devil") && l.message.startsWith("[")) cls += " issue";
+    if (l.agent === "Workhorse" && l.message.startsWith("Fixing")) cls += " fix";
     $("log").insertAdjacentHTML("beforeend",
       `<div class="entry ${cls}"><span class="tag">${esc(l.agent)}</span>${esc(l.message)}</div>`);
   }
   $("log").scrollTop = $("log").scrollHeight;
 }
 
-function renderResult(r) {
-  const p = r.plan, cur = $("currency").value, budget = Number($("budget").value);
+function dueText(c) {
+  const n = Number(c.days_before_event);
+  if (Number.isNaN(n)) return esc(c.due || "");
+  const d = new Date(last.date + "T00:00:00");
+  d.setDate(d.getDate() - n);
+  const when = isNaN(d) ? "" : d.toLocaleDateString(undefined, { weekday:"short", day:"numeric", month:"short" });
+  const rel = n === 0 ? "Event day" : n + (n === 1 ? " day before" : " days before");
+  return esc(when ? `${when} (${rel})` : rel);
+}
+
+function renderResult(r, log) {
+  const p = r.plan, cur = last.currency, budget = last.budget;
+  const rounds = log.filter(l => /^Round \d+: found/.test(l.message)).length;
+  const issues = log.filter(l => l.agent.startsWith("Devil") && l.message.startsWith("[")).length;
   const total = (p.budget || []).reduce((s, b) => s + Number(b.amount || 0), 0);
-  $("status").innerHTML = r.approved
-    ? '<span class="badge ok">Approved by the Devil\'s Advocate</span>'
-    : '<span class="badge warn">Best version after maximum review rounds</span>';
+
+  $("banner").className = "banner " + (r.approved ? "ok" : "warn");
+  $("banner").textContent = r.approved
+    ? (issues === 0 ? "Approved by the Devil's Advocate on the first review."
+                    : `Approved. The Devil's Advocate caught ${issues} issue${issues === 1 ? "" : "s"} and the Workhorse fixed them.`)
+    : "Best version after the maximum review rounds. See the agent activity for open notes.";
+  $("stats").innerHTML =
+    `<div class="stat"><b>${issues}</b>issues caught</div>` +
+    `<div class="stat"><b>${rounds}</b>review round${rounds === 1 ? "" : "s"}</div>` +
+    `<div class="stat"><b>${total.toLocaleString()}</b>of ${budget.toLocaleString()} ${esc(cur)} planned</div>`;
+
   $("schedule").innerHTML = "<tr><th>Time</th><th>Activity</th></tr>" +
     (p.schedule || []).map(s => `<tr><td>${esc(s.start)} - ${esc(s.end)}</td><td>${esc(s.activity)}</td></tr>`).join("");
-  $("budgetT").innerHTML = "<tr><th>Category</th><th>Amount</th><th>Note</th></tr>" +
-    (p.budget || []).map(b => `<tr><td>${esc(b.category)}</td><td>${Number(b.amount).toLocaleString()} ${esc(cur)}</td><td>${esc(b.note)}</td></tr>`).join("") +
-    `<tr><th>Total</th><th>${total.toLocaleString()} ${esc(cur)}</th><th>Budget: ${budget.toLocaleString()} ${esc(cur)}</th></tr>`;
-  $("checklist").innerHTML = "<tr><th>Task</th><th>Due</th><th>Priority</th></tr>" +
-    (p.checklist || []).map(c => `<tr><td>${esc(c.item)}</td><td>${esc(c.due)}</td><td>${esc(c.priority)}</td></tr>`).join("");
+
+  $("budgetT").innerHTML = "<tr><th>Category</th><th>Amount</th><th>Share</th><th>Note</th></tr>" +
+    (p.budget || []).map(b => {
+      const pct = budget ? Math.min(100, Math.round(Number(b.amount) / budget * 100)) : 0;
+      return `<tr><td>${esc(b.category)}</td><td>${Number(b.amount).toLocaleString()} ${esc(cur)}</td>` +
+             `<td><div class="bar"><i style="width:${pct}%"></i></div>${pct}%</td><td>${esc(b.note)}</td></tr>`;
+    }).join("") +
+    `<tr><th>Total</th><th>${total.toLocaleString()} ${esc(cur)}</th><th></th><th>Budget: ${budget.toLocaleString()} ${esc(cur)}</th></tr>`;
+
+  $("checklist").innerHTML = "<tr><th>Task</th><th>Do it by</th><th>Priority</th></tr>" +
+    (p.checklist || []).map(c =>
+      `<tr><td>${esc(c.item)}</td><td>${dueText(c)}</td><td class="pri-${esc(c.priority)}">${esc(c.priority)}</td></tr>`).join("");
+
   $("result").classList.remove("hidden");
+  $("result").scrollIntoView({ behavior: "smooth" });
 }
 </script>
 </body>
